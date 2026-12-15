@@ -1,0 +1,11 @@
+
+{
+  "name": "MY SECRET",
+  "short_name": "MY SECRET",
+  "description": "ตู้เก็บข้อมูลส่วนตัว",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#11111f",
+  "theme_color": "#7655e8"
+}
