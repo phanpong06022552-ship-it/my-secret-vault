@@ -1,59 +1,269 @@
+
 <!DOCTYPE html>
 <html lang="th">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-
-  <title>MY SECRET</title>
-
-  <meta name="theme-color" content="#7655e8">
-  <meta name="description" content="ตู้เก็บข้อมูลส่วนตัว">
-
-  <link rel="manifest" href="./manifest.json">
-
-  <style>
-    body {
-      margin: 0;
-      min-height: 100vh;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      background: #11111f;
-      color: white;
-      font-family: Arial, sans-serif;
-      text-align: center;
-    }
-
-    .container {
-      padding: 40px;
-    }
-
-    h1 {
-      color: #a78bfa;
-      font-size: 36px;
-    }
-
-    p {
-      color: #ccccdd;
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#7655e8">
+<title>MY SECRET</title>
+<link rel="manifest" href="./manifest.json">
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0;min-height:100vh;padding:24px;
+  background:#11111f;color:#fff;
+  font-family:Arial,sans-serif;
+}
+.container{max-width:600px;margin:50px auto}
+h1{color:#a78bfa;text-align:center}
+p{color:#c9c9d9}
+.card{
+  background:#1d1d32;border:1px solid #393953;
+  border-radius:16px;padding:22px;margin:18px 0;
+}
+input,textarea,button{
+  width:100%;padding:13px;margin:7px 0;
+  border-radius:9px;font-size:16px;
+}
+input,textarea{
+  background:#11111f;color:white;
+  border:1px solid #555570;
+}
+textarea{min-height:110px;resize:vertical}
+button{
+  background:#7655e8;color:white;
+  border:0;font-weight:bold;cursor:pointer;
+}
+button.secondary{background:#393953}
+button.danger{background:#a33b54}
+.small{font-size:13px;color:#aaa}
+.note{
+  background:#292943;padding:14px;
+  border-radius:10px;margin:12px 0;
+  overflow-wrap:anywhere;
+}
+.note h3{color:#c4b5fd;margin-top:0}
+.hidden{display:none}
+</style>
 </head>
-
 <body>
-  <div class="container">
-    <h1>🔐 MY SECRET</h1>
-    <p>ตู้เก็บข้อมูลส่วนตัวของฉัน</p>
-    <p>ยินดีต้อนรับเข้าสู่ MY SECRET</p>
-  </div>
+<div class="container">
+  <h1>🔐 MY SECRET</h1>
+  <p style="text-align:center">ตู้เก็บข้อมูลส่วนตัวของฉัน</p>
 
-  <script>
-    if ("serviceWorker" in navigator) {
-      window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js")
-          .then(() => console.log("Service Worker พร้อมใช้งาน"))
-          .catch(error => console.error(error));
-      });
+  <section id="auth" class="card">
+    <h2 id="authTitle">กำลังโหลด...</h2>
+    <p id="authInfo">เตรียมระบบ</p>
+    <input id="password" type="password"
+      placeholder="รหัสผ่านหลัก">
+    <button id="authButton">เข้าสู่ระบบ</button>
+    <p class="small">
+      รหัสผ่านหลักจะไม่ถูกบันทึกไว้ในเครื่อง
+      หากลืมรหัสผ่านจะไม่สามารถกู้ข้อมูลได้
+    </p>
+    <p id="authMessage"></p>
+  </section>
+
+  <section id="vault" class="hidden">
+    <div class="card">
+      <h2>📝 เพิ่มบันทึก</h2>
+      <input id="noteTitle" placeholder="หัวข้อบันทึก">
+      <textarea id="noteBody"
+        placeholder="เขียนข้อมูลที่ต้องการบันทึก"></textarea>
+      <button id="saveButton">บันทึกข้อมูล</button>
+      <p id="saveMessage"></p>
+    </div>
+
+    <div class="card">
+      <h2>📚 บันทึกของฉัน</h2>
+      <input id="search" placeholder="ค้นหาบันทึก...">
+      <div id="notes"></div>
+    </div>
+
+    <button class="secondary" id="logoutButton">
+      🔒 ออกจากระบบ
+    </button>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const CONFIG_KEY = "my_secret_config_v1";
+const DATA_KEY = "my_secret_data_v1";
+
+let encryptionKey = null;
+let records = [];
+
+function bytesToBase64(bytes) {
+  return btoa(String.fromCharCode(...bytes));
+}
+function base64ToBytes(value) {
+  return Uint8Array.from(atob(value), c => c.charCodeAt(0));
+}
+async function deriveKey(password, salt) {
+  const material = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(password),
+    "PBKDF2", false, ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey({
+    name:"PBKDF2", salt,
+    iterations:250000, hash:"SHA-256"
+  }, material, {name:"AES-GCM",length:256},
+  false, ["encrypt","decrypt"]);
+}
+async function encryptData(data, key) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encoded = new TextEncoder().encode(JSON.stringify(data));
+  const cipher = await crypto.subtle.encrypt(
+    {name:"AES-GCM",iv}, key, encoded
+  );
+  return {
+    iv:bytesToBase64(iv),
+    cipher:bytesToBase64(new Uint8Array(cipher))
+  };
+}
+async function decryptData(data, key) {
+  const plain = await crypto.subtle.decrypt(
+    {name:"AES-GCM",iv:base64ToBytes(data.iv)},
+    key,base64ToBytes(data.cipher)
+  );
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+async function saveEncrypted() {
+  const encrypted = await encryptData(records,encryptionKey);
+  localStorage.setItem(DATA_KEY,JSON.stringify(encrypted));
+}
+function showMessage(id,message) {
+  $(id).textContent = message;
+}
+
+function setupAuth() {
+  const exists = localStorage.getItem(CONFIG_KEY);
+  $("authTitle").textContent = exists
+    ? "🔑 เข้าสู่ระบบ" : "✨ สร้างรหัสผ่านหลัก";
+  $("authInfo").textContent = exists
+    ? "กรอกรหัสผ่านหลักเพื่อเปิดตู้ข้อมูล"
+    : "ตั้งรหัสผ่านหลักอย่างน้อย 10 ตัวอักษร";
+  $("authButton").textContent = exists
+    ? "ปลดล็อก MY SECRET" : "สร้างตู้ข้อมูล";
+}
+async function authenticate() {
+  const password = $("password").value;
+  if (!crypto.subtle) {
+    showMessage("authMessage","เบราว์เซอร์นี้ไม่รองรับระบบเข้ารหัส");
+    return;
+  }
+  if (password.length < 10) {
+    showMessage("authMessage","กรุณาใช้รหัสผ่านอย่างน้อย 10 ตัวอักษร");
+    return;
+  }
+  $("authButton").disabled = true;
+  showMessage("authMessage","กำลังดำเนินการ...");
+  try {
+    const config = localStorage.getItem(CONFIG_KEY);
+    if (!config) {
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      encryptionKey = await deriveKey(password,salt);
+      records = [];
+      const encrypted = await encryptData(records,encryptionKey);
+      localStorage.setItem(CONFIG_KEY,JSON.stringify({
+        salt:bytesToBase64(salt)
+      }));
+      localStorage.setItem(DATA_KEY,JSON.stringify(encrypted));
+    } else {
+      const settings = JSON.parse(config);
+      encryptionKey = await deriveKey(
+        password,base64ToBytes(settings.salt)
+      );
+      const stored = localStorage.getItem(DATA_KEY);
+      if (!stored) throw new Error("ไม่พบข้อมูล");
+      records = await decryptData(JSON.parse(stored),encryptionKey);
     }
-  </script>
+    $("auth").classList.add("hidden");
+    $("vault").classList.remove("hidden");
+    $("password").value = "";
+    renderNotes();
+  } catch (error) {
+    encryptionKey = null;
+    showMessage("authMessage","รหัสผ่านไม่ถูกต้อง หรือข้อมูลเปิดไม่ได้");
+  } finally {
+    $("authButton").disabled = false;
+  }
+}
+function renderNotes() {
+  const area = $("notes");
+  area.replaceChildren();
+  const query = $("search").value.toLowerCase();
+  const filtered = records.filter(item =>
+    (item.title+" "+item.body).toLowerCase().includes(query)
+  );
+  if (!filtered.length) {
+    const empty = document.createElement("p");
+    empty.textContent = "ยังไม่มีบันทึก";
+    area.appendChild(empty);
+  }
+  filtered.forEach(item => {
+    const box = document.createElement("div");
+    box.className = "note";
+    const title = document.createElement("h3");
+    title.textContent = item.title;
+    const body = document.createElement("p");
+    body.textContent = item.body;
+    const date = document.createElement("p");
+    date.className = "small";
+    date.textContent = item.date;
+    const del = document.createElement("button");
+    del.className = "danger";
+    del.textContent = "ลบบันทึก";
+    del.addEventListener("click",async () => {
+      if (!confirm("ต้องการลบบันทึกนี้หรือไม่?")) return;
+      records = records.filter(record => record.id !== item.id);
+      await saveEncrypted();
+      renderNotes();
+    });
+    box.append(title,body,date,del);
+    area.appendChild(box);
+  });
+}
+$("authButton").addEventListener("click",authenticate);
+$("password").addEventListener("keydown",e => {
+  if (e.key === "Enter") authenticate();
+});
+$("saveButton").addEventListener("click",async () => {
+  const title = $("noteTitle").value.trim();
+  const body = $("noteBody").value.trim();
+  if (!title || !body) {
+    showMessage("saveMessage","กรุณากรอกหัวข้อและรายละเอียด");
+    return;
+  }
+  records.unshift({
+    id:crypto.randomUUID(),
+    title,body,
+    date:new Date().toLocaleString("th-TH")
+  });
+  try {
+    await saveEncrypted();
+    $("noteTitle").value = "";
+    $("noteBody").value = "";
+    showMessage("saveMessage","บันทึกข้อมูลแบบเข้ารหัสแล้ว");
+    renderNotes();
+  } catch {
+    showMessage("saveMessage","บันทึกไม่สำเร็จ");
+  }
+});
+$("search").addEventListener("input",renderNotes);
+$("logoutButton").addEventListener("click",() => {
+  encryptionKey = null;
+  records = [];
+  $("vault").classList.add("hidden");
+  $("auth").classList.remove("hidden");
+  setupAuth();
+});
+setupAuth();
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(console.error);
+}
+</script>
 </body>
 </html>
